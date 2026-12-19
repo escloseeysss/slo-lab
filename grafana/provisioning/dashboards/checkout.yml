@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: checkout
+    type: file
+    folder: Reliability
+    folderUid: reliability
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,173 @@
+rule_files:
+  - rules.yml
+
+evaluation_interval: 5s
+fuzzy_compare: true
+
+tests:
+  - name: sustained 10 percent errors page first then also trigger the ticket
+    interval: 5s
+    input_series:
+      - series: 'up{job="checkout"}'
+        values: '1+0x40'
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+45x40'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 30s
+        exp_alerts: []
+      - alertname: CheckoutFastBurn
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: page}
+            exp_annotations:
+              summary: Checkout is burning its error budget above 14.4x
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#burn-alerts
+      - alertname: CheckoutSlowBurn
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: ticket}
+            exp_annotations:
+              summary: Checkout is burning its error budget above 6x
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#burn-alerts
+    promql_expr_test:
+      - expr: job:http_errors:burn_rate30d
+        eval_time: 2m
+        exp_samples:
+          - labels: 'job:http_errors:burn_rate30d{job="checkout"}'
+            value: 100
+
+  - name: 1 percent errors generate only a ticket
+    interval: 5s
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+99x40'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 3m
+        exp_alerts: []
+      - alertname: CheckoutSlowBurn
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: ticket}
+            exp_annotations:
+              summary: Checkout is burning its error budget above 6x
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#burn-alerts
+
+  - name: one failure in sparse traffic must not page
+    interval: 5s
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0 1+0x40'
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 3m
+        exp_alerts: []
+      - alertname: CheckoutSlowBurn
+        eval_time: 3m
+        exp_alerts: []
+
+  - name: recovery clears the page while 1h burn is still high
+    interval: 5s
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+45x36 1670+50x72'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+5x36 180+0x72'
+    promql_expr_test:
+      - expr: job:http_errors:burn_rate1h > bool 14.4
+        eval_time: 9m
+        exp_samples:
+          - labels: '{job="checkout"}'
+            value: 1
+      - expr: job:http_errors:burn_rate5m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'job:http_errors:burn_rate5m{job="checkout"}'
+            value: 0
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 9m
+        exp_alerts: []
+
+  - name: weight by requests across instances and ignore other jobs
+    interval: 5s
+    input_series:
+      - series: 'http_requests_total{job="checkout",instance="a",code="200"}'
+        values: '0+999x40'
+      - series: 'http_requests_total{job="checkout",instance="b",code="503"}'
+        values: '0+1x40'
+      - series: 'http_requests_total{job="other",code="503"}'
+        values: '0+9000x40'
+    promql_expr_test:
+      - expr: job:http_errors:burn_rate5m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'job:http_errors:burn_rate5m{job="checkout"}'
+            value: 1
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 3m
+        exp_alerts: []
+      - alertname: CheckoutSlowBurn
+        eval_time: 3m
+        exp_alerts: []
+
+  - name: no traffic has no availability estimate
+    interval: 5s
+    input_series:
+      - series: 'up{job="checkout"}'
+        values: '1+0x40'
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '50+0x40'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '1+0x40'
+    promql_expr_test:
+      - expr: job:http_errors:ratio5m
+        eval_time: 2m
+        exp_samples: []
+    alert_rule_test:
+      - alertname: CheckoutDown
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: CheckoutNoTraffic
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: ticket}
+            exp_annotations:
+              summary: Checkout request counters have stopped advancing
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#no-traffic
+
+  - name: a failed scrape is a page
+    interval: 5s
+    input_series:
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - alertname: CheckoutDown
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: page}
+            exp_annotations:
+              summary: Prometheus cannot scrape any checkout instance
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#missing-target
+
+  - name: healthy scrape missing initialized error counter
+    interval: 5s
+    input_series:
+      - series: 'up{job="checkout"}'
+        values: '1+0x40'
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+50x40'
+    alert_rule_test:
+      - alertname: CheckoutMetricsMissing
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: ticket}
+            exp_annotations:
+              summary: The checkout 5xx counter is missing from successful scrapes
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#no-traffic

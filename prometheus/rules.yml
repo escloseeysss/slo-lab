@@ -1,0 +1,93 @@
+groups:
+  - name: checkout-slo
+    rules:
+      # Rate before summing handles instance restarts. Zero traffic has no SLI.
+      - record: job:http_requests:rate5m
+        expr: sum by (job) (rate(http_requests_total{job="checkout"}[5m]))
+      - record: job:http_errors:ratio5m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="checkout",code=~"5.."}[5m]))
+          / (job:http_requests:rate5m > 0)
+      - record: job:http_errors:ratio30m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="checkout",code=~"5.."}[30m]))
+          / (sum by (job) (rate(http_requests_total{job="checkout"}[30m])) > 0)
+      - record: job:http_errors:ratio1h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="checkout",code=~"5.."}[1h]))
+          / (sum by (job) (rate(http_requests_total{job="checkout"}[1h])) > 0)
+      - record: job:http_errors:ratio6h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="checkout",code=~"5.."}[6h]))
+          / (sum by (job) (rate(http_requests_total{job="checkout"}[6h])) > 0)
+      - record: job:http_errors:burn_rate5m
+        expr: job:http_errors:ratio5m / 0.001
+      - record: job:http_errors:burn_rate30m
+        expr: job:http_errors:ratio30m / 0.001
+      - record: job:http_errors:burn_rate1h
+        expr: job:http_errors:ratio1h / 0.001
+      - record: job:http_errors:burn_rate6h
+        expr: job:http_errors:ratio6h / 0.001
+
+      - alert: CheckoutFastBurn
+        expr: |
+          job:http_errors:burn_rate1h > 14.4
+          and job:http_errors:burn_rate5m > 14.4
+          and sum by (job) (increase(http_requests_total{job="checkout"}[5m])) >= 100
+        for: 30s
+        labels:
+          severity: page
+        annotations:
+          summary: Checkout is burning its error budget above 14.4x
+          runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#burn-alerts
+
+      - alert: CheckoutSlowBurn
+        expr: |
+          job:http_errors:burn_rate6h > 6
+          and job:http_errors:burn_rate30m > 6
+          and sum by (job) (increase(http_requests_total{job="checkout"}[5m])) >= 100
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Checkout is burning its error budget above 6x
+          runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#burn-alerts
+
+      - alert: CheckoutDown
+        expr: max by (job) (up{job="checkout"}) == 0 or absent(up{job="checkout"})
+        for: 30s
+        labels:
+          severity: page
+        annotations:
+          summary: Prometheus cannot scrape any checkout instance
+          runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#missing-target
+
+      - alert: CheckoutNoTraffic
+        expr: sum by (job) (rate(http_requests_total{job="checkout"}[1m])) == 0
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Checkout request counters have stopped advancing
+          runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#no-traffic
+
+      - alert: CheckoutMetricsMissing
+        expr: |
+          max by (job) (up{job="checkout"}) == 1
+          unless count by (job) (http_requests_total{job="checkout",code=~"5.."})
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The checkout 5xx counter is missing from successful scrapes
+          runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#no-traffic
+
+  - name: checkout-budget
+    interval: 1m
+    rules:
+      - record: job:http_errors:ratio30d
+        expr: |
+          sum by (job) (increase(http_requests_total{job="checkout",code=~"5.."}[30d]))
+          / (sum by (job) (increase(http_requests_total{job="checkout"}[30d])) > 0)
+      - record: job:http_errors:burn_rate30d
+        expr: job:http_errors:ratio30d / 0.001

@@ -1,0 +1,26 @@
+route:
+  receiver: local-default
+  group_by: [job, alertname]
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 4h
+  routes:
+    - receiver: local-page
+      matchers: ['severity="page"']
+      repeat_interval: 30m
+    - receiver: local-ticket
+      matchers: ['severity="ticket"']
+
+# Receiver names expose routing decisions without sending messages.
+receivers:
+  - name: local-default
+  - name: local-page
+  - name: local-ticket
+
+inhibit_rules:
+  - source_matchers: ['alertname="CheckoutFastBurn"']
+    target_matchers: ['alertname="CheckoutSlowBurn"']
+    equal: [job]
+  - source_matchers: ['alertname="CheckoutDown"']
+    target_matchers: ['alertname=~"Checkout(NoTraffic|MetricsMissing)"']
+    equal: [job]

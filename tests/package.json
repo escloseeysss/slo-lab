@@ -1,0 +1,7 @@
+{
+  "name": "slo-dashboard-test",
+  "private": true,
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}
