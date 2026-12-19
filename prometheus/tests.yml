@@ -171,3 +171,42 @@ tests:
             exp_annotations:
               summary: The checkout 5xx counter is missing from successful scrapes
               runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#no-traffic
+
+  - name: a short burst alone cannot page after a healthy baseline
+    interval: 5s
+    input_series:
+      - series: 'up{job="checkout"}'
+        values: '1+0x624'
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+50x600 30045+45x23'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+0x600 5+5x23'
+    promql_expr_test:
+      - expr: job:http_errors:burn_rate5m > bool 14.4
+        eval_time: 52m
+        exp_samples:
+          - labels: '{job="checkout"}'
+            value: 1
+      - expr: job:http_errors:burn_rate1h > bool 14.4
+        eval_time: 52m
+        exp_samples:
+          - labels: '{job="checkout"}'
+            value: 0
+    alert_rule_test:
+      - alertname: CheckoutFastBurn
+        eval_time: 52m
+        exp_alerts: []
+
+  - name: missing target discovery must page even without an up series
+    interval: 5s
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - alertname: CheckoutDown
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: checkout, severity: page}
+            exp_annotations:
+              summary: Prometheus cannot scrape any checkout instance
+              runbook_url: https://github.com/escloseeysss/slo-lab/blob/main/docs/runbook.md#missing-target
